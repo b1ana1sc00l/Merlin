@@ -15,7 +15,7 @@ intents.members = True
 
 class Merlin(commands.Bot):
     async def setup_hook(self):
-        await self.load_extension("cogs.levelling")
+        await self.load_extension("levelling")
         synced = await self.tree.sync()
         print(f"Synced {len(synced)} application commands.")
 
