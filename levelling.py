@@ -1,0 +1,278 @@
+import math
+import random
+import sqlite3
+import time
+from pathlib import Path
+
+import discord
+from discord import app_commands
+from discord.ext import commands
+
+DB_PATH = Path("merlin_data.sqlite3")
+XP_COOLDOWN_SECONDS = 60
+MIN_XP_PER_MESSAGE = 5
+MAX_XP_PER_MESSAGE = 15
+MAX_LEVEL_ROLES = 15
+
+def connect_db():
+    connection = sqlite3.connect(DB_PATH)
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS user_xp (
+            guild_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            xp INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (guild_id, user_id)
+        )
+    """)
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS guild_settings (
+            guild_id INTEGER PRIMARY KEY,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            announcement_channel_id INTEGER
+        )
+    """)
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS level_roles (
+            guild_id INTEGER NOT NULL,
+            level INTEGER NOT NULL,
+            role_id INTEGER NOT NULL,
+            PRIMARY KEY (guild_id, level),
+            UNIQUE (guild_id, role_id)
+        )
+    """)
+    connection.commit()
+    return connection
+
+def level_from_xp(xp: int) -> int:
+    return int(math.sqrt(max(0, xp) / 100))
+
+def xp_for_level(level: int) -> int:
+    return 100 * level * level
+
+class Levelling(commands.Cog):
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+        self.cooldowns = {}
+        with connect_db():
+            pass
+
+    def is_enabled(self, guild_id: int) -> bool:
+        with connect_db() as db:
+            row = db.execute(
+                "SELECT enabled FROM guild_settings WHERE guild_id = ?",
+                (guild_id,)
+            ).fetchone()
+        return True if row is None else bool(row[0])
+
+    async def update_level_roles(self, member: discord.Member, level: int):
+        with connect_db() as db:
+            rows = db.execute(
+                "SELECT level, role_id FROM level_roles WHERE guild_id = ? ORDER BY level",
+                (member.guild.id,)
+            ).fetchall()
+
+        eligible = [(required_level, role_id) for required_level, role_id in rows
+                    if level >= required_level]
+        if not eligible:
+            return
+
+        highest_role_id = eligible[-1][1]
+        configured_role_ids = {role_id for _, role_id in rows}
+        roles_to_remove = [
+            role for role in member.roles
+            if role.id in configured_role_ids and role.id != highest_role_id
+        ]
+        highest_role = member.guild.get_role(highest_role_id)
+
+        try:
+            if roles_to_remove:
+                await member.remove_roles(*roles_to_remove, reason="Merlin level role update")
+            if highest_role and highest_role not in member.roles:
+                await member.add_roles(highest_role, reason="Merlin level-up reward")
+        except discord.Forbidden:
+            print(f"Missing role permissions in {member.guild.name}.")
+        except discord.HTTPException as error:
+            print(f"Could not update level roles: {error}")
+
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message):
+        if message.author.bot or message.guild is None:
+            return
+        if not self.is_enabled(message.guild.id):
+            return
+
+        key = (message.guild.id, message.author.id)
+        now = time.monotonic()
+        if now - self.cooldowns.get(key, 0) < XP_COOLDOWN_SECONDS:
+            return
+        self.cooldowns[key] = now
+
+        gained = random.randint(MIN_XP_PER_MESSAGE, MAX_XP_PER_MESSAGE)
+        with connect_db() as db:
+            old_row = db.execute(
+                "SELECT xp FROM user_xp WHERE guild_id = ? AND user_id = ?",
+                key
+            ).fetchone()
+            old_xp = old_row[0] if old_row else 0
+            new_xp = old_xp + gained
+            db.execute("""
+                INSERT INTO user_xp (guild_id, user_id, xp)
+                VALUES (?, ?, ?)
+                ON CONFLICT(guild_id, user_id) DO UPDATE SET xp = excluded.xp
+            """, (message.guild.id, message.author.id, new_xp))
+            setting = db.execute(
+                "SELECT announcement_channel_id FROM guild_settings WHERE guild_id = ?",
+                (message.guild.id,)
+            ).fetchone()
+
+        old_level = level_from_xp(old_xp)
+        new_level = level_from_xp(new_xp)
+        if new_level > old_level and isinstance(message.author, discord.Member):
+            await self.update_level_roles(message.author, new_level)
+            channel = None
+            if setting and setting[0]:
+                channel = message.guild.get_channel(setting[0])
+            if channel is None:
+                channel = message.channel
+            try:
+                await channel.send(
+                    f"Congratulations {message.author.mention}! You reached **level {new_level}**."
+                )
+            except (discord.Forbidden, discord.HTTPException):
+                pass
+
+    @app_commands.command(name="level", description="Check your level or another member's level.")
+    @app_commands.describe(member="The member whose level you want to check.")
+    async def level(self, interaction: discord.Interaction, member: discord.Member = None):
+        if interaction.guild is None:
+            await interaction.response.send_message("This command can only be used in a server.", ephemeral=True)
+            return
+        target = member or interaction.user
+        with connect_db() as db:
+            row = db.execute(
+                "SELECT xp FROM user_xp WHERE guild_id = ? AND user_id = ?",
+                (interaction.guild.id, target.id)
+            ).fetchone()
+        xp = row[0] if row else 0
+        current_level = level_from_xp(xp)
+        next_level_xp = xp_for_level(current_level + 1)
+        progress = xp - xp_for_level(current_level)
+        needed = next_level_xp - xp_for_level(current_level)
+        embed = discord.Embed(title=f"{target.display_name}'s level", color=discord.Color.blurple())
+        embed.add_field(name="Level", value=str(current_level))
+        embed.add_field(name="XP", value=f"{xp:,}")
+        embed.add_field(name="Progress", value=f"{progress:,} / {needed:,} XP")
+        await interaction.response.send_message(embed=embed)
+
+    @app_commands.command(name="levelrole_add", description="Set a role reward for a level.")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    @app_commands.describe(level="The level required.", role="The role to award.")
+    async def levelrole_add(self, interaction: discord.Interaction, level: app_commands.Range[int, 1, 10000], role: discord.Role):
+        if interaction.guild is None:
+            await interaction.response.send_message("Use this command in a server.", ephemeral=True)
+            return
+        with connect_db() as db:
+            count = db.execute(
+                "SELECT COUNT(*) FROM level_roles WHERE guild_id = ?",
+                (interaction.guild.id,)
+            ).fetchone()[0]
+            existing = db.execute(
+                "SELECT role_id FROM level_roles WHERE guild_id = ? AND level = ?",
+                (interaction.guild.id, level)
+            ).fetchone()
+            if not existing and count >= MAX_LEVEL_ROLES:
+                await interaction.response.send_message(
+                    f"You can configure up to {MAX_LEVEL_ROLES} level roles.", ephemeral=True
+                )
+                return
+            db.execute("""
+                INSERT INTO level_roles (guild_id, level, role_id)
+                VALUES (?, ?, ?)
+                ON CONFLICT(guild_id, level) DO UPDATE SET role_id = excluded.role_id
+            """, (interaction.guild.id, level, role.id))
+        await interaction.response.send_message(
+            f"{role.mention} will be awarded at level **{level}**. Role names can be changed later; Merlin tracks the role ID."
+        )
+
+    @app_commands.command(name="levelrole_remove", description="Remove a configured level reward.")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def levelrole_remove(self, interaction: discord.Interaction, level: app_commands.Range[int, 1, 10000]):
+        if interaction.guild is None:
+            await interaction.response.send_message("Use this command in a server.", ephemeral=True)
+            return
+        with connect_db() as db:
+            cursor = db.execute(
+                "DELETE FROM level_roles WHERE guild_id = ? AND level = ?",
+                (interaction.guild.id, level)
+            )
+        if cursor.rowcount:
+            await interaction.response.send_message(f"Removed the level **{level}** role reward.")
+        else:
+            await interaction.response.send_message(f"There wasn't a configured role for level **{level}**.", ephemeral=True)
+
+    @app_commands.command(name="levelroles", description="List configured level role rewards.")
+    async def levelroles(self, interaction: discord.Interaction):
+        if interaction.guild is None:
+            await interaction.response.send_message("Use this command in a server.", ephemeral=True)
+            return
+        with connect_db() as db:
+            rows = db.execute(
+                "SELECT level, role_id FROM level_roles WHERE guild_id = ? ORDER BY level",
+                (interaction.guild.id,)
+            ).fetchall()
+        if not rows:
+            await interaction.response.send_message("No level roles have been configured yet.")
+            return
+        lines = []
+        for level, role_id in rows:
+            role = interaction.guild.get_role(role_id)
+            lines.append(f"Level **{level}** — {role.mention if role else f'Role ID {role_id} (not found)'}")
+        await interaction.response.send_message("\n".join(lines))
+
+    @app_commands.command(name="levelchannel", description="Set the channel for level-up announcements.")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def levelchannel(self, interaction: discord.Interaction, channel: discord.TextChannel = None):
+        if interaction.guild is None:
+            await interaction.response.send_message("Use this command in a server.", ephemeral=True)
+            return
+        with connect_db() as db:
+            db.execute("""
+                INSERT INTO guild_settings (guild_id, announcement_channel_id)
+                VALUES (?, ?)
+                ON CONFLICT(guild_id) DO UPDATE SET announcement_channel_id = excluded.announcement_channel_id
+            """, (interaction.guild.id, channel.id if channel else None))
+        message = f"Level-up announcements will go to {channel.mention}." if channel else "Level-up announcements will be sent in the channel where the level-up happens."
+        await interaction.response.send_message(message)
+
+    @app_commands.command(name="xpenable", description="Enable or disable XP earning in this server.")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def xpenable(self, interaction: discord.Interaction, enabled: bool):
+        if interaction.guild is None:
+            await interaction.response.send_message("Use this command in a server.", ephemeral=True)
+            return
+        with connect_db() as db:
+            db.execute("""
+                INSERT INTO guild_settings (guild_id, enabled)
+                VALUES (?, ?)
+                ON CONFLICT(guild_id) DO UPDATE SET enabled = excluded.enabled
+            """, (interaction.guild.id, int(enabled)))
+        state = "enabled" if enabled else "disabled"
+        await interaction.response.send_message(f"XP earning is now **{state}** in this server.")
+
+    @levelrole_add.error
+    @levelrole_remove.error
+    @levelchannel.error
+    @xpenable.error
+    async def admin_command_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError):
+        if isinstance(error, app_commands.MissingPermissions):
+            message = "You need the **Manage Server** permission to use that command."
+        else:
+            message = "Something went wrong while running that command."
+            print(f"Slash command error: {error}")
+        if interaction.response.is_done():
+            await interaction.followup.send(message, ephemeral=True)
+        else:
+            await interaction.response.send_message(message, ephemeral=True)
+
+async def setup(bot: commands.Bot):
+    await bot.add_cog(Levelling(bot))
