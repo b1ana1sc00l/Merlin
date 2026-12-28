@@ -167,7 +167,7 @@ class Levelling(commands.Cog):
     @app_commands.command(name="levelrole_add", description="Set a role reward for a level.")
     @app_commands.checks.has_permissions(manage_guild=True)
     @app_commands.describe(level="The level required.", role="The role to award.")
-    async def levelrole_add(self, interaction: discord.Interaction, level: app_commands.Range[int, 1, 10000], role: discord.Role):
+    async def levelrole_add(self, interaction: discord.Interaction, level: app_commands.Range[int, 0, 10000], role: discord.Role):
         if interaction.guild is None:
             await interaction.response.send_message("Use this command in a server.", ephemeral=True)
             return
@@ -196,7 +196,7 @@ class Levelling(commands.Cog):
 
     @app_commands.command(name="levelrole_remove", description="Remove a configured level reward.")
     @app_commands.checks.has_permissions(manage_guild=True)
-    async def levelrole_remove(self, interaction: discord.Interaction, level: app_commands.Range[int, 1, 10000]):
+    async def levelrole_remove(self, interaction: discord.Interaction, level: app_commands.Range[int, 0, 10000]):
         if interaction.guild is None:
             await interaction.response.send_message("Use this command in a server.", ephemeral=True)
             return
