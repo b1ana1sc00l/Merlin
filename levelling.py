@@ -17,9 +17,9 @@ MIN_XP_PER_MESSAGE = 5
 MAX_XP_PER_MESSAGE = 15
 MAX_LEVEL_ROLES = 15
 
-CARD_SIZE = (2172, 724)
-USER_AVATAR_BOX = (360, 325, 260, 260)
-BAR_BOX = (690, 417, 1280, 64)
+CARD_SIZE = (1536, 513)
+USER_AVATAR_BOX = (263, 249, 198, 198)
+BAR_BOX = (523, 333, 960, 54)
 TEXT_WHITE = (250, 248, 255)
 TEXT_PURPLE = (190, 137, 255)
 
@@ -139,7 +139,21 @@ class Levelling(commands.Cog):
 
         card = Image.open(CARD_TEMPLATE_PATH).convert("RGBA")
         if card.size != CARD_SIZE:
-            card = card.resize(CARD_SIZE, Image.Resampling.LANCZOS)
+            raise ValueError(
+                f"Card template must be {CARD_SIZE[0]}x{CARD_SIZE[1]} pixels; "
+                f"the supplied file is {card.width}x{card.height}."
+            )
+
+        # Clear only the example text and sample progress fill from the mockup.
+        # The uploaded background, nebula, stars, borders, Merlin portrait and
+        # decorative line remain untouched.
+        draw = ImageDraw.Draw(card)
+        dark_text_area = card.getpixel((750, 195))
+        draw.rectangle((515, 101, 1370, 195), fill=dark_text_area)
+        dark_stats_area = card.getpixel((750, 305))
+        draw.rectangle((520, 232, 1380, 306), fill=dark_stats_area)
+        bar_background = card.getpixel((1400, 355))
+        draw.rounded_rectangle((530, 334, 1477, 386), radius=26, fill=bar_background)
 
         avatar_bytes = await member.display_avatar.read()
         avatar = Image.open(BytesIO(avatar_bytes)).convert("RGB")
@@ -162,8 +176,8 @@ class Levelling(commands.Cog):
 
         draw = ImageDraw.Draw(card)
         username = member.display_name
-        username_font = fit_text_font(username, 1250, 100, 48)
-        draw.text((740, 135), username, font=username_font, fill=TEXT_WHITE)
+        username_font = fit_text_font(username, 820, 74, 34)
+        draw.text((526, 108), username, font=username_font, fill=TEXT_WHITE)
 
         current_level_xp = xp_for_level(level)
         next_level_xp = xp_for_level(level + 1)
@@ -171,22 +185,18 @@ class Levelling(commands.Cog):
         required_xp = max(1, next_level_xp - current_level_xp)
         progress_fraction = min(1.0, progress_xp / required_xp)
 
-        stat_font = load_card_font(58)
-        value_font = load_card_font(60, bold=True)
+        stat_font = load_card_font(46)
+        value_font = load_card_font(48, bold=True)
 
-        draw.text((740, 330), "Level:", font=stat_font, fill=TEXT_WHITE)
-        draw.text((930, 330), str(level), font=value_font, fill=TEXT_PURPLE)
+        draw.text((530, 245), "Level:", font=stat_font, fill=TEXT_WHITE)
+        draw.text((690, 245), str(level), font=value_font, fill=TEXT_PURPLE)
 
-        draw.text((1105, 330), "XP:", font=stat_font, fill=TEXT_WHITE)
-        draw.text(
-            (1230, 330),
-            f"{progress_xp:,} / {required_xp:,}",
-            font=fit_text_font(f"{progress_xp:,} / {required_xp:,}", 360, 60, 38),
-            fill=TEXT_PURPLE,
-        )
+        draw.text((805, 245), "XP:", font=stat_font, fill=TEXT_WHITE)
+        xp_text = f"{progress_xp:,} / {required_xp:,}"
+        draw.text((900, 245), xp_text, font=fit_text_font(xp_text, 250, 48, 30), fill=TEXT_PURPLE)
 
-        draw.text((1590, 330), "Rank:", font=stat_font, fill=TEXT_WHITE)
-        draw.text((1790, 330), str(rank), font=value_font, fill=TEXT_PURPLE)
+        draw.text((1155, 245), "Rank:", font=stat_font, fill=TEXT_WHITE)
+        draw.text((1300, 245), str(rank), font=value_font, fill=TEXT_PURPLE)
 
         bar_x, bar_y, bar_width, bar_height = BAR_BOX
         fill_width = max(0, int(bar_width * progress_fraction))
