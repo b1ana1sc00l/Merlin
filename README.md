@@ -1,25 +1,24 @@
-# Merlin — Arcane branch
+# Arcane feature branch
 
-This branch contains Merlin's XP and levelling system.
+This branch develops the Arcane levelling feature for the combined Merlin Discord bot.
 
-## Features
+## Feature
+
 - Random 5–15 XP per eligible message
 - 60-second XP cooldown per member per server
 - Level curve: 100 × level² total XP
 - Persistent SQLite storage
-- Level role rewards tracked by role ID, so changing role names or fonts will not break them
+- Level role rewards tracked by role ID
 - Level-up announcements
 
-## Setup
-1. Install Python 3.11 or newer.
-2. Install dependencies with `pip install -r requirements.txt`.
-3. Copy `.env.example` to `.env` and add your Discord bot token.
-4. Enable Message Content Intent and Server Members Intent in the Discord Developer Portal.
-5. Run `python bot.py`.
+## Development test
 
-The bot needs permission to view messages, send messages, use application commands, and manage roles. Its highest role must be above the level roles it assigns.
+The feature can be tested by itself with `python arcane.py`, using the same single bot application token. In production, do **not** run this branch separately: integrate the `cogs/levelling.py` extension into `main` and run `python main.py`.
+
+Install the shared dependencies from the repository's `main` branch. Set `DISCORD_TOKEN`, enable Message Content Intent and Server Members Intent, and ensure the bot has the permissions required for its configured features.
 
 ## Commands
+
 - `/level [member]`
 - `/levelrole_add level role`
 - `/levelrole_remove level`
@@ -27,4 +26,4 @@ The bot needs permission to view messages, send messages, use application comman
 - `/levelchannel [channel]`
 - `/xpenable enabled`
 
-The database file `merlin_data.sqlite3` is created automatically on first run. Keep it persistent between restarts.
+The extension creates `merlin_data.sqlite3` automatically. Keep the database on persistent host storage.
