@@ -146,7 +146,7 @@ class MerlinFilter(commands.Cog):
     @filter.command(name="list",description="List blocked terms")
     @app_commands.checks.has_permissions(manage_guild=True)
     async def list_terms(self,i):
-        terms=self.store.terms(i.guild_id); await i.response.send_message("Blocked terms:\\n"+("\\n".join("• "+x for x in terms) if terms else "None"),ephemeral=True)
+        terms=self.store.terms(i.guild_id); await i.response.send_message("Blocked terms:\n"+("\n".join("• "+x for x in terms) if terms else "None"),ephemeral=True)
     @filter.command(name="allow_version",description="Allow a normalised spelling version")
     @app_commands.checks.has_permissions(manage_guild=True)
     async def allow_version(self,i,version:str):
@@ -183,7 +183,7 @@ class MerlinFilter(commands.Cog):
     @app_commands.checks.has_permissions(manage_guild=True)
     async def list_exclusions(self,i):
         rows=self.store.exclusions(i.guild_id)
-        body="\\n".join("• "+r["kind"]+": "+r["value"] for r in rows) or "No exclusions configured."
+        body="\n".join("• "+r["kind"]+": "+r["value"] for r in rows) or "No exclusions configured."
         await i.response.send_message(body[:1900],ephemeral=True)
     @commands.Cog.listener()
     async def on_message(self,m):
