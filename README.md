@@ -3,16 +3,32 @@
 Standalone discord.py 2.x content-filter extension. It is separate from Arcane and does not modify Arcane's files.
 
 ## Install
-Run: python -m pip install -r requirements.txt
+Install the shared project dependencies from the repository root:
 
-Load the extension with: await bot.load_extension("content_filter")
+```bash
+python -m pip install -r requirements.txt
+```
 
-Enable Message Content Intent in the Discord Developer Portal and in your bot code. The bot needs View Channels, Send Messages, Embed Links, Read Message History and Manage Messages permissions. Moderators need Manage Messages to use review buttons.
+Load the extension with: `await bot.load_extension("content_filter")`
+
+## Required configuration
+Merlin's AI filter **requires a Groq API key**. Set these environment variables in your hosting provider (or local .env file):
+
+- `GROQ_API_KEY` — required; keep it secret and never commit the real value.
+- `GROQ_MODEL` — optional; defaults to `llama-3.3-70b-versatile`.
+- `MERLIN_FILTER_DB` — optional SQLite database path.
+
+If `GROQ_API_KEY` is missing, the extension will refuse to load. The `.env.example` file contains placeholders only.
+
+## What Groq adds
+For messages in configured-filter servers, Merlin uses Groq as an AI second-pass classifier to look for multilingual equivalents, transliterations, disguised spellings and context. Local Unicode/obfuscation matching runs first. Light mode asks for strong evidence; strict mode is broader. AI classification is probabilistic and can make mistakes; moderators make the final decision.
+
+**Privacy and usage:** message text (up to 3,500 characters) and the server's configured blocked-term list are sent to Groq for classification when local matching has not already found a match. Do not enable this without informing server members and checking the current Groq terms and privacy documentation. API usage may incur limits or costs.
 
 ## Configure
-Use /filter setup to select a moderator report channel. Then use /filter mode (light or strict), /filter add, /filter remove, /filter list, /filter allow_version, /filter exclude_user, /filter exclude_role and /filter exclude_channel.
+Use `/filter setup` to select a moderator report channel. Then use `/filter mode` (light or strict), `/filter add`, `/filter remove`, `/filter list`, `/filter allow_version`, `/filter exclude_user`, `/filter exclude_role` and `/filter exclude_channel`.
 
 Flagged messages remain visible until a moderator acts. Review buttons can delete the reported message, add the detected version to the blocklist, allow the author, allow the detected version, or ignore the report. Decisions and moderator IDs are stored in SQLite. Pending review buttons are restored after restart.
 
-## Limitations
-Matching is deterministic: Unicode compatibility normalisation, removal of punctuation/spacing/zero-width characters, a small set of Greek/Cyrillic lookalikes, and repeated-letter tolerance in strict mode. It is not a guaranteed multilingual or semantic detector. The allow-version list stores normalised text, so punctuation and spacing differences that normalise identically share an exception. Slash-command exclusion is not implemented because slash commands are interactions rather than message content. No message content is sent to an external AI service. Test with harmless sample terms in a private server before enabling broadly.
+## Important limitations
+Groq is not a perfect detector and should not be treated as an automatic moderation authority. API failures are logged and fail open (the message is not automatically deleted). Command exclusions and fully separate raw-spelling exception rules are not implemented yet. Test with harmless sample terms in a private server before enabling broadly.
