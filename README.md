@@ -26,9 +26,9 @@ For messages in configured-filter servers, Merlin uses Groq as an AI second-pass
 **Privacy and usage:** message text (up to 3,500 characters) and the server's configured blocked-term list are sent to Groq for classification when local matching has not already found a match. Do not enable this without informing server members and checking the current Groq terms and privacy documentation. API usage may incur limits or costs.
 
 ## Configure
-Use `/filter setup` to select a moderator report channel. Then use `/filter mode` (light or strict), `/filter add`, `/filter remove`, `/filter list`, `/filter allow_version`, `/filter exclude_user`, `/filter exclude_role` and `/filter exclude_channel`.
+Use `/filter setup` to select a moderator report channel. Then use `/filter mode` (light or strict), `/filter add`, `/filter remove`, `/filter list`, `/filter allow_version`, `/filter exclude_user`, `/filter exclude_role`, `/filter exclude_channel`, `/filter exclude_command`, `/filter exclusions` and `/filter include`.
 
-Flagged messages remain visible until a moderator acts. Review buttons can delete the reported message, add the detected version to the blocklist, allow the author, allow the detected version, or ignore the report. Decisions and moderator IDs are stored in SQLite. Pending review buttons are restored after restart.
+Flagged messages remain visible until a moderator acts. Review buttons can delete the reported message, add the detected spelling as a blocked term, allow the author, dismiss only this report's version, permanently allow that normalized version, or ignore the report. Decisions and moderator IDs are stored in SQLite. Pending review buttons are restored after restart.
 
 ## Important limitations
-Groq is not a perfect detector and should not be treated as an automatic moderation authority. API failures are logged and fail open (the message is not automatically deleted). Command exclusions and fully separate raw-spelling exception rules are not implemented yet. Test with harmless sample terms in a private server before enabling broadly.
+Groq is not a perfect detector and should not be treated as an automatic moderation authority. API failures are logged and fail open (the message is not automatically deleted). Prefix-command exclusions are checked before message scanning. Slash commands are not message events and are not scanned by this listener. The allow-version button dismisses only the current report; Always allow persists an exception. Test with harmless sample terms in a private server before enabling broadly.
