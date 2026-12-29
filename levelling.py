@@ -2,17 +2,27 @@ import math
 import random
 import sqlite3
 import time
+from io import BytesIO
 from pathlib import Path
 
 import discord
 from discord import app_commands
 from discord.ext import commands
+from PIL import Image, ImageDraw, ImageFont
 
 DB_PATH = Path("merlin_data.sqlite3")
+CARD_TEMPLATE_PATH = Path(__file__).with_name("merlin_card_template.png")
 XP_COOLDOWN_SECONDS = 60
 MIN_XP_PER_MESSAGE = 5
 MAX_XP_PER_MESSAGE = 15
 MAX_LEVEL_ROLES = 15
+
+CARD_SIZE = (2172, 724)
+USER_AVATAR_BOX = (360, 325, 260, 260)
+BAR_BOX = (690, 417, 1280, 64)
+TEXT_WHITE = (250, 248, 255)
+TEXT_PURPLE = (190, 137, 255)
+
 
 def connect_db():
     connection = sqlite3.connect(DB_PATH)
@@ -43,11 +53,68 @@ def connect_db():
     connection.commit()
     return connection
 
+
 def level_from_xp(xp: int) -> int:
     return int(math.sqrt(max(0, xp) / 100))
 
+
 def xp_for_level(level: int) -> int:
     return 100 * level * level
+
+
+def load_card_font(size: int, bold: bool = False):
+    font_name = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
+    font_paths = [
+        Path("/usr/share/fonts/truetype/dejavu") / font_name,
+        Path("/usr/share/fonts/dejavu") / font_name,
+    ]
+    for font_path in font_paths:
+        if font_path.exists():
+            return ImageFont.truetype(str(font_path), size)
+    return ImageFont.load_default()
+
+
+def fit_text_font(text: str, max_width: int, starting_size: int, minimum_size: int = 42):
+    for size in range(starting_size, minimum_size - 1, -2):
+        font = load_card_font(size, bold=True)
+        if font.getlength(text) <= max_width:
+            return font
+    return load_card_font(minimum_size, bold=True)
+
+
+def make_progress_fill(width: int, height: int) -> Image.Image:
+    fill = Image.new("RGBA", (max(1, width), height), (0, 0, 0, 0))
+    pixels = fill.load()
+    for x in range(fill.width):
+        amount = x / max(1, fill.width - 1)
+        red = int(117 + 70 * amount)
+        green = int(67 + 43 * amount)
+        blue = int(226 + 27 * amount)
+        for y in range(height):
+            pixels[x, y] = (red, green, blue, 255)
+
+    mask = Image.new("L", fill.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        (0, 0, fill.width - 1, height - 1),
+        radius=height // 2,
+        fill=255,
+    )
+    fill.putalpha(mask)
+
+    glow = Image.new("RGBA", fill.size, (0, 0, 0, 0))
+    glow_draw = ImageDraw.Draw(glow)
+    for x, y, radius in (
+        (int(fill.width * 0.18), int(height * 0.25), 2),
+        (int(fill.width * 0.48), int(height * 0.68), 2),
+        (int(fill.width * 0.76), int(height * 0.32), 2),
+    ):
+        glow_draw.ellipse(
+            (x - radius, y - radius, x + radius, y + radius),
+            fill=(255, 239, 255, 115),
+        )
+    fill.alpha_composite(glow)
+    return fill
+
 
 class Levelling(commands.Cog):
     def __init__(self, bot: commands.Bot):
@@ -63,6 +130,74 @@ class Levelling(commands.Cog):
                 (guild_id,)
             ).fetchone()
         return True if row is None else bool(row[0])
+
+    async def create_level_card(self, member: discord.Member, xp: int, level: int, rank: int):
+        if not CARD_TEMPLATE_PATH.exists():
+            raise FileNotFoundError(
+                "merlin_card_template.png is missing from Merlin's folder."
+            )
+
+        card = Image.open(CARD_TEMPLATE_PATH).convert("RGBA")
+        if card.size != CARD_SIZE:
+            card = card.resize(CARD_SIZE, Image.Resampling.LANCZOS)
+
+        avatar_bytes = await member.display_avatar.read()
+        avatar = Image.open(BytesIO(avatar_bytes)).convert("RGB")
+
+        side = min(avatar.size)
+        left = (avatar.width - side) // 2
+        top = (avatar.height - side) // 2
+        avatar = avatar.crop((left, top, left + side, top + side))
+        avatar = avatar.resize(
+            (USER_AVATAR_BOX[2], USER_AVATAR_BOX[3]),
+            Image.Resampling.LANCZOS,
+        )
+
+        avatar_mask = Image.new("L", avatar.size, 0)
+        ImageDraw.Draw(avatar_mask).ellipse(
+            (0, 0, avatar.width - 1, avatar.height - 1),
+            fill=255,
+        )
+        card.paste(avatar, (USER_AVATAR_BOX[0], USER_AVATAR_BOX[1]), avatar_mask)
+
+        draw = ImageDraw.Draw(card)
+        username = member.display_name
+        username_font = fit_text_font(username, 1250, 100, 48)
+        draw.text((740, 135), username, font=username_font, fill=TEXT_WHITE)
+
+        current_level_xp = xp_for_level(level)
+        next_level_xp = xp_for_level(level + 1)
+        progress_xp = max(0, xp - current_level_xp)
+        required_xp = max(1, next_level_xp - current_level_xp)
+        progress_fraction = min(1.0, progress_xp / required_xp)
+
+        stat_font = load_card_font(58)
+        value_font = load_card_font(60, bold=True)
+
+        draw.text((740, 330), "Level:", font=stat_font, fill=TEXT_WHITE)
+        draw.text((930, 330), str(level), font=value_font, fill=TEXT_PURPLE)
+
+        draw.text((1105, 330), "XP:", font=stat_font, fill=TEXT_WHITE)
+        draw.text(
+            (1230, 330),
+            f"{progress_xp:,} / {required_xp:,}",
+            font=fit_text_font(f"{progress_xp:,} / {required_xp:,}", 360, 60, 38),
+            fill=TEXT_PURPLE,
+        )
+
+        draw.text((1590, 330), "Rank:", font=stat_font, fill=TEXT_WHITE)
+        draw.text((1790, 330), str(rank), font=value_font, fill=TEXT_PURPLE)
+
+        bar_x, bar_y, bar_width, bar_height = BAR_BOX
+        fill_width = max(0, int(bar_width * progress_fraction))
+        if fill_width:
+            fill = make_progress_fill(fill_width, bar_height)
+            card.alpha_composite(fill, (bar_x, bar_y))
+
+        output = BytesIO()
+        card.convert("RGB").save(output, format="PNG", optimize=True)
+        output.seek(0)
+        return output
 
     async def update_level_roles(self, member: discord.Member, level: int):
         with connect_db() as db:
@@ -125,6 +260,11 @@ class Levelling(commands.Cog):
                 (message.guild.id,)
             ).fetchone()
 
+            rank = db.execute(
+                "SELECT COUNT(*) FROM user_xp WHERE guild_id = ? AND xp > ?",
+                (message.guild.id, new_xp)
+            ).fetchone()[0] + 1
+
         old_level = level_from_xp(old_xp)
         new_level = level_from_xp(new_xp)
         if new_level > old_level and isinstance(message.author, discord.Member):
@@ -135,11 +275,12 @@ class Levelling(commands.Cog):
             if channel is None:
                 channel = message.channel
             try:
+                card = await self.create_level_card(message.author, new_xp, new_level, rank)
                 await channel.send(
-                    f"Congratulations {message.author.mention}! You reached **level {new_level}**."
+                    file=discord.File(card, filename="merlin-level-up.png")
                 )
-            except (discord.Forbidden, discord.HTTPException):
-                pass
+            except (discord.Forbidden, discord.HTTPException, OSError, ValueError) as error:
+                print(f"Could not create or send Merlin level-up card: {error}")
 
     @app_commands.command(name="level", description="Check your level or another member's level.")
     @app_commands.describe(member="The member whose level you want to check.")
@@ -273,6 +414,7 @@ class Levelling(commands.Cog):
             await interaction.followup.send(message, ephemeral=True)
         else:
             await interaction.response.send_message(message, ephemeral=True)
+
 
 async def setup(bot: commands.Bot):
     await bot.add_cog(Levelling(bot))
