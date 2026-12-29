@@ -82,17 +82,10 @@ def fit_text_font(text: str, max_width: int, starting_size: int, minimum_size: i
     return load_card_font(minimum_size, bold=True)
 
 
-def make_progress_fill(width: int, height: int) -> Image.Image:
-    fill = Image.new("RGBA", (max(1, width), height), (0, 0, 0, 0))
-    pixels = fill.load()
-    for x in range(fill.width):
-        amount = x / max(1, fill.width - 1)
-        red = int(117 + 70 * amount)
-        green = int(67 + 43 * amount)
-        blue = int(226 + 27 * amount)
-        for y in range(height):
-            pixels[x, y] = (red, green, blue, 255)
-
+def make_progress_fill(template: Image.Image, width: int, height: int) -> Image.Image:
+    # Reuse the exact purple texture from the approved template's sample bar.
+    texture = template.crop((523, 329, 1126, 387))
+    fill = texture.resize((max(1, width), height), Image.Resampling.LANCZOS).convert("RGBA")
     mask = Image.new("L", fill.size, 0)
     ImageDraw.Draw(mask).rounded_rectangle(
         (0, 0, fill.width - 1, height - 1),
@@ -100,19 +93,6 @@ def make_progress_fill(width: int, height: int) -> Image.Image:
         fill=255,
     )
     fill.putalpha(mask)
-
-    glow = Image.new("RGBA", fill.size, (0, 0, 0, 0))
-    glow_draw = ImageDraw.Draw(glow)
-    for x, y, radius in (
-        (int(fill.width * 0.18), int(height * 0.25), 2),
-        (int(fill.width * 0.48), int(height * 0.68), 2),
-        (int(fill.width * 0.76), int(height * 0.32), 2),
-    ):
-        glow_draw.ellipse(
-            (x - radius, y - radius, x + radius, y + radius),
-            fill=(255, 239, 255, 115),
-        )
-    fill.alpha_composite(glow)
     return fill
 
 
@@ -201,7 +181,7 @@ class Levelling(commands.Cog):
         bar_x, bar_y, bar_width, bar_height = BAR_BOX
         fill_width = max(0, int(bar_width * progress_fraction))
         if fill_width:
-            fill = make_progress_fill(fill_width, bar_height)
+            fill = make_progress_fill(card, fill_width, bar_height)
             card.alpha_composite(fill, (bar_x, bar_y))
 
         output = BytesIO()
