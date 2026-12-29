@@ -38,6 +38,8 @@ class Store:
     def remove(self,g,t): self.db.execute("DELETE FROM terms WHERE guild=? AND term=?",(g,t.casefold())); self.db.commit()
     def has(self,g,k,v): return self.db.execute("SELECT 1 FROM excluded WHERE guild=? AND kind=? AND value=?",(g,k,str(v))).fetchone() is not None
     def exclude(self,g,k,v): self.db.execute("INSERT OR IGNORE INTO excluded VALUES (?,?,?)",(g,k,str(v))); self.db.commit()
+    def unexclude(self,g,k,v): self.db.execute("DELETE FROM excluded WHERE guild=? AND kind=? AND value=?",(g,k,str(v))); self.db.commit()
+    def exclusions(self,g): return self.db.execute("SELECT kind,value FROM excluded WHERE guild=? ORDER BY kind,value",(g,)).fetchall()
     def allow(self,g,v): self.db.execute("INSERT OR IGNORE INTO allowed VALUES (?,?)",(g,norm(v))); self.db.commit()
     def allowed(self,g,v): return self.db.execute("SELECT 1 FROM allowed WHERE guild=? AND version=?",(g,norm(v))).fetchone() is not None
     def new_report(self,m,t,v):
@@ -100,7 +102,11 @@ class Review(discord.ui.View):
                     except (discord.NotFound,discord.Forbidden,discord.HTTPException): pass
                 if action=="always_block": self.cog.store.add(r["guild"],r["version"])
             elif action=="allow_user": self.cog.store.exclude(r["guild"],"user",r["author"])
-            elif action in ("allow_version","always_allow"): self.cog.store.allow(r["guild"],r["version"])
+            elif action=="allow_version":
+                # Dismiss this report only; future matching messages remain reviewable.
+                pass
+            elif action=="always_allow":
+                self.cog.store.allow(r["guild"],r["version"])
             self.cog.store.decide(self.rid,action,i.user.id)
             for child in self.children: child.disabled=True
             await i.response.edit_message(view=self)
@@ -157,6 +163,28 @@ class MerlinFilter(commands.Cog):
     @app_commands.checks.has_permissions(manage_guild=True)
     async def exclude_channel(self,i,channel:discord.TextChannel):
         self.store.exclude(i.guild_id,"channel",channel.id); await i.response.send_message(f"Excluded {channel.mention}.",ephemeral=True)
+    @filter.command(name="exclude_command",description="Exclude a slash or prefix command by name")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def exclude_command(self,i,command_name:str):
+        name=command_name.strip().casefold().lstrip("/")
+        if not name: return await i.response.send_message("Enter a command name, for example help or admin ban.",ephemeral=True)
+        self.store.exclude(i.guild_id,"command",name)
+        await i.response.send_message("Excluded command: "+name,ephemeral=True)
+    @filter.command(name="include",description="Remove an exclusion")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def include_exclusion(self,i,kind:str,value:str):
+        kind=kind.casefold()
+        if kind not in ("user","role","channel","command"):
+            return await i.response.send_message("Kind must be user, role, channel, or command.",ephemeral=True)
+        value=value.strip().casefold().lstrip("/") if kind=="command" else value.strip()
+        self.store.unexclude(i.guild_id,kind,value)
+        await i.response.send_message("Removed "+kind+" exclusion: "+value,ephemeral=True)
+    @filter.command(name="exclusions",description="List this server's filter exclusions")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def list_exclusions(self,i):
+        rows=self.store.exclusions(i.guild_id)
+        body="\\n".join("• "+r["kind"]+": "+r["value"] for r in rows) or "No exclusions configured."
+        await i.response.send_message(body[:1900],ephemeral=True)
     @commands.Cog.listener()
     async def on_message(self,m):
         if not m.guild or m.author.bot or not m.content: return
@@ -164,6 +192,13 @@ class MerlinFilter(commands.Cog):
         if not s or not s["report_channel"]: return
         if self.store.has(m.guild.id,"user",m.author.id) or self.store.has(m.guild.id,"channel",m.channel.id): return
         if isinstance(m.author,discord.Member) and any(self.store.has(m.guild.id,"role",r.id) for r in m.author.roles): return
+        try:
+            ctx=await self.bot.get_context(m)
+            if ctx.valid and (self.store.has(m.guild.id,"command",ctx.command.qualified_name.casefold())
+                              or self.store.has(m.guild.id,"command",ctx.command.name.casefold())):
+                return
+        except Exception:
+            log.exception("Could not resolve prefix command for exclusion")
         terms=self.store.terms(m.guild.id)
         if not terms: return
         # Local matching is fast; Groq supplies multilingual, transliteration and context-aware detection.
