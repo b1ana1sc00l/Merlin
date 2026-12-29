@@ -114,7 +114,7 @@ class MerlinFilter(commands.Cog):
         key=os.getenv("GROQ_API_KEY")
         if not key: raise RuntimeError("GROQ_API_KEY is required for Merlin's AI content filter.")
         self.groq=AsyncGroq(api_key=key)
-        self._last_check={}
+        self._ai_semaphore=asyncio.Semaphore(5)
     async def cog_load(self):
         for r in self.store.pending(): self.bot.add_view(Review(self,r["id"]))
     @filter.command(name="setup",description="Choose the moderator report channel")
@@ -172,11 +172,10 @@ class MerlinFilter(commands.Cog):
             hit=pattern(term,s["mode"]=="strict").search(m.content)
             if hit and not self.store.allowed(m.guild.id,hit.group(0)):
                 found=(term,hit.group(0)); break
-        now=asyncio.get_running_loop().time()
-        if not found and now-self._last_check.get(m.guild.id,0)>0.15:
-            self._last_check[m.guild.id]=now
+        if not found:
             try:
-                found=await groq_detect(self.groq,m.content,terms,s["mode"])
+                async with self._ai_semaphore:
+                    found=await groq_detect(self.groq,m.content,terms,s["mode"])
                 if found and self.store.allowed(m.guild.id,found[1]): found=None
             except Exception:
                 log.exception("Groq content classification failed for guild %s",m.guild.id)
