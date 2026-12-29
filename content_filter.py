@@ -8,7 +8,7 @@ from discord.ext import commands
 log = logging.getLogger("merlin.content_filter")
 DB = Path(os.getenv("MERLIN_FILTER_DB", "merlin_filter.sqlite3"))
 MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
-ZERO = dict.fromkeys(map(ord, "\\u200b\\u200c\\u200d\\ufeff\\u2060"), None)
+ZERO = dict.fromkeys(map(ord, "\u200b\u200c\u200d\ufeff\u2060"), None)
 LOOK = str.maketrans({"а":"a","е":"e","о":"o","р":"p","с":"c","х":"x","у":"y","і":"i","α":"a","ο":"o","ρ":"p","χ":"x","ι":"i","ε":"e"})
 
 def norm(s):
