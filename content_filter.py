@@ -18,7 +18,7 @@ def norm(s):
 def pattern(term, strict):
     chars = [re.escape(c) for c in norm(term)]
     if not chars: return re.compile(r"(?!)")
-    return re.compile(r"[^\\w]*".join(c + ("+" if strict else "") for c in chars), re.I)
+    return re.compile(r"\W*".join(c + ("+" if strict else "") for c in chars), re.I)
 
 class Store:
     def __init__(self):
